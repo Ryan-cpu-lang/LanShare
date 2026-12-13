@@ -20,7 +20,7 @@
 --   other_get                 → ok:true, is_owner:false
 --   revoked_get / expired_get → revoked / expired
 --   daily_count               → left:0
---   TTL 传 0 → 7 天，传 99 → 30 天
+--   TTL 传 0 → 用配置表默认值（当前 30 天），传 99 → 夹到 90 天
 
 -- [段1]
 DO $$
