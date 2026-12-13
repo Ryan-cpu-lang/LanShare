@@ -33,8 +33,11 @@ DECLARE
   i int;
   f1 jsonb;
   many jsonb;
+  cfgmax bigint;
   out jsonb := '{}'::jsonb;
 BEGIN
+  -- 上限从配置表读，别写死数字：以后调额度时这个回归脚本不用跟着改。
+  SELECT max_file_bytes INTO cfgmax FROM transfer_config WHERE id = 1;
   DELETE FROM transfer_usage WHERE owner_id LIKE 'selftest-%';
   DELETE FROM transfers WHERE owner_id LIKE 'selftest-%';
 
@@ -58,7 +61,7 @@ BEGIN
   -- 各类拒绝
   out := out || jsonb_build_object('empty', create_transfer('x','[]'::jsonb,7));
   out := out || jsonb_build_object('too_large', create_transfer('x', jsonb_build_array(
-    jsonb_build_object('name','big','bytes',104857601,'path','shared/selftest-u1/b')),7));
+    jsonb_build_object('name','big','bytes',cfgmax + 1,'path','shared/selftest-u1/b')),7));
   SELECT jsonb_agg(jsonb_build_object('name','f'||g,'bytes',1,'path','shared/selftest-u1/f'||g)) INTO many FROM generate_series(1,21) g;
   out := out || jsonb_build_object('too_many', create_transfer('x',many,7));
   out := out || jsonb_build_object('bad_name', create_transfer('x', jsonb_build_array(
@@ -67,7 +70,8 @@ BEGIN
     jsonb_build_object('name','c.txt','bytes',1,'path','shared/other/x')),7));
 
   -- 流量超额
-  SELECT jsonb_agg(jsonb_build_object('name','h'||g,'bytes',104857600,'path','shared/selftest-u1/h'||g)) INTO many FROM generate_series(1,6) g;
+  -- 6 个「刚好等于单文件上限」的文件：单文件不超限，但总额 6×cfgmax 必然超过每日额度。
+  SELECT jsonb_agg(jsonb_build_object('name','h'||g,'bytes',cfgmax,'path','shared/selftest-u1/h'||g)) INTO many FROM generate_series(1,6) g;
   out := out || jsonb_build_object('daily_bytes', create_transfer('x',many,7));
 
   -- 非拥有者取件 + 计数
