@@ -535,6 +535,7 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 .recv-head h2 { font-size: 16px; font-weight: 600; }
+.recv-actions { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .recv-meta { margin-top: 4px; font-size: 12.5px; color: var(--text-faint); }
 .recv-note {
   margin-top: 9px;
@@ -679,5 +680,7 @@ button, input, select { font: inherit; color: inherit; }
   .send-form .narrow-field { width: 100%; }
   .done-code { font-size: 28px; }
   .recv-head { flex-direction: column; }
+  .recv-actions { flex-direction: row; width: 100%; }
+  .recv-actions .btn { flex: 1; }
   .receive-row { flex-direction: column; }
 }

@@ -498,6 +498,94 @@
     });
 
     $('btnZipAll').onclick = function () { downloadAll(d); };
+
+    // 分片取件（xxx.part001 / part002 ...）显示「下载完整文件」按钮
+    var parts = detectParts(d.files || []);
+    var mergeBtn = $('btnMergeAll');
+    if (mergeBtn) {
+      mergeBtn.hidden = !parts;
+      if (parts) mergeBtn.onclick = function () { downloadMerged(d, parts); };
+    }
+  }
+
+  // 识别「同一个原文件被切成 N 片」的取件。
+  // 规则：所有文件名都是 <原名>.partNNN，编号从 1 连续到 N，且原名相同。
+  function detectParts(files) {
+    if (!files || files.length < 2) return null;
+    var base = null, arr = [];
+    for (var i = 0; i < files.length; i++) {
+      var m = /^(.+)\.part(\d{1,4})$/.exec(files[i].name || '');
+      if (!m) return null;
+      var thisBase = m[1], n = parseInt(m[2], 10);
+      if (base === null) base = thisBase;
+      else if (thisBase !== base) return null;
+      arr.push({ n: n, file: files[i] });
+    }
+    arr.sort(function (a, b) { return a.n - b.n; });
+    for (var j = 0; j < arr.length; j++) {
+      if (arr[j].n !== j + 1) return null;   // 编号不连续，不当作分片
+    }
+    return { baseName: base, ordered: arr.map(function (x) { return x.file; }) };
+  }
+
+  async function downloadMerged(d, parts) {
+    var btn = $('btnMergeAll');
+    var total = parts.ordered.length;
+    btn.disabled = true;
+    try {
+      toast('正在准备 ' + total + ' 个分片的下载地址…', 'ok');
+      var paths = parts.ordered.map(function (f) { return f.path; });
+      var many = await cloud.storage.createSignedUrls(paths, 3600);
+      if (many.error) throw new Error(many.error.message);
+      var items = many.data || [];
+      if (items.length !== total) throw new Error('只拿到 ' + items.length + ' 个下载地址，需要 ' + total + ' 个');
+
+      // Chrome / Edge：让用户选保存位置，逐个流式写入，内存只占一片
+      if (typeof window.showSaveFilePicker === 'function') {
+        var handle;
+        try {
+          handle = await window.showSaveFilePicker({ suggestedName: parts.baseName });
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;   // 用户取消
+          throw e;
+        }
+        var writable = await handle.createWritable();
+        for (var i = 0; i < total; i++) {
+          var u = items[i] && (items[i].signedUrl || items[i].url);
+          if (!u) throw new Error('第 ' + (i + 1) + ' 片没有下载地址');
+          btn.textContent = '下载中 ' + (i + 1) + '/' + total;
+          var res = await fetch(u);
+          if (!res.ok) throw new Error('第 ' + (i + 1) + ' 片下载失败（HTTP ' + res.status + '）');
+          var buf = await res.arrayBuffer();
+          await writable.write(buf);
+        }
+        await writable.close();
+      } else {
+        // Safari 等：拼成 Blob 再一次下载（1.73GB 会占内存，但能work）
+        btn.textContent = '下载中…';
+        var blobs = [];
+        for (var k = 0; k < total; k++) {
+          var uk = items[k] && (items[k].signedUrl || items[k].url);
+          if (!uk) throw new Error('第 ' + (k + 1) + ' 片没有下载地址');
+          btn.textContent = '下载中 ' + (k + 1) + '/' + total;
+          var rk = await fetch(uk);
+          if (!rk.ok) throw new Error('第 ' + (k + 1) + ' 片下载失败（HTTP ' + rk.status + '）');
+          blobs.push(await rk.blob());
+        }
+        btn.textContent = '合并中…';
+        var merged = new Blob(blobs, { type: 'application/zip' });
+        var url = URL.createObjectURL(merged);
+        triggerDownload(url, parts.baseName);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 10 * 60 * 1000);
+      }
+      cloud.database.rpc('bump_download', { p_code: d.code }).catch(function () {});
+      toast('完整文件已开始保存：' + parts.baseName, 'ok');
+    } catch (err) {
+      toast('合并下载失败：' + humanErr(err), 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⬇ 下载完整文件';
+    }
   }
 
   async function downloadOne(code, f, btn) {
